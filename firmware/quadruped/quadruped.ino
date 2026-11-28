@@ -1,34 +1,22 @@
-#include <Servo.h>
-Servo joints[8];
-const byte pins[8]={2,3,4,5,6,7,8,9};
-const int neutral[8]={90,90,90,90,90,90,90,90};
-const int mirror[4]={1,-1,1,-1};
-char mode='s';
-unsigned long lastStep=0,lastCommand=0;
-byte phase=0;
-void pose(){
- for(byte leg=0;leg<4;leg++){
-  bool diagonal=(leg==0||leg==3);
-  bool swing=diagonal==(phase<2);
-  int direction=(mode=='b')?-1:1;
-  if(mode=='l'||mode=='r') direction=((leg%2==0)==(mode=='l'))?-1:1;
-  int stride=(phase%2==0)?-12:12;
-  int hip=mode=='s'?0:direction*stride*(swing?1:-1);
-  int lift=mode=='s'?0:(swing?15:0);
-  joints[2*leg].write(constrain(neutral[2*leg]+mirror[leg]*hip,65,115));
-  joints[2*leg+1].write(constrain(neutral[2*leg+1]+mirror[leg]*lift,65,115));
- }
-}
-void setup(){
- Serial.begin(115200);
- for(byte i=0;i<8;i++) joints[i].attach(pins[i]);
- pose();
-}
+#include "gait.h"
+#include "actuator.h"
+#include "config.h"
+ActuatorBank bank;
+Motion mode=STOP;
+unsigned long lastFrame=0,lastCommand=0,epoch=0;
+void setup(){Serial.begin(115200);bank.begin();epoch=millis();}
 void loop(){
- if(Serial.available()){
-  char c=Serial.read();
-  if(c=='f'||c=='b'||c=='l'||c=='r'||c=='s'){mode=c;lastCommand=millis();}
+ unsigned long now=millis();
+ while(Serial.available()){
+  char c=Serial.read(); Motion next=mode;
+  switch(c){case 'f':next=FORWARD;break;case 'b':next=REVERSE;break;case 'l':next=LEFT;break;case 'r':next=RIGHT;break;case 's':next=STOP;break;default:continue;}
+  if(next!=mode)epoch=now;
+  mode=next;lastCommand=now;
  }
- if(millis()-lastCommand>1500) mode='s';
- if(millis()-lastStep>=250){lastStep=millis();phase=(phase+1)%4;pose();}
+ if(now-lastCommand>TIMEOUT_MS)mode=STOP;
+ if(now-lastFrame>=FRAME_MS){
+  lastFrame=now;
+  uint16_t phase=(now-epoch)%CYCLE_MS*1000UL/CYCLE_MS;
+  for(unsigned leg=0;leg<4;leg++){JointPose p=gait_pose(mode,leg,phase);bank.set(2*leg,p.hip);bank.set(2*leg+1,p.knee);}
+ }
 }
